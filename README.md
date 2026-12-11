@@ -28,10 +28,10 @@
 ## 安裝
 
 ```
-pip install mediapipe opencv-python requests "paho-mqtt~=2.1.0"
+pip install -r requirements.txt
 ```
 
-中繼器只需要 `requests` 和 `paho-mqtt`。
+在 Python 3.12 測試過。中繼器只需要 `requests` 和 `paho-mqtt`：`pip install requests "paho-mqtt~=2.1.0"`。
 
 ## 設定帳密
 
