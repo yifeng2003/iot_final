@@ -1,0 +1,10 @@
+# 私密設定（帳號、密碼、token）
+.env
+
+# Python
+__pycache__/
+*.pyc
+
+# 原始範例壓縮檔、MediaPipe 模型（SA_presence 第一次執行時會自動下載）
+*.zip
+*.tflite
