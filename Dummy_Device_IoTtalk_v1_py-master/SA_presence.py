@@ -9,6 +9,7 @@
 不寫編號就是 SEAT_ID 的預設值。
 
 結束：在攝影機視窗按 q，或直接關掉攝影機視窗（結束前會通知中繼器這台電腦離線）。
+Mac：不顯示攝影機視窗（原因見 SHOW_WINDOW），狀態印在終端機；按 Ctrl+C 結束。
 """
 import os
 import sys
@@ -56,7 +57,11 @@ CAMERA_INDEX = 0       # 有多支攝影機時改成 1、2...
 ABSENT_AFTER = 1.0     # 連續幾秒沒看到臉，才判定「離開」(0)
 PRESENT_AFTER = 0.5    # 連續幾秒看到臉，才判定「在位子前」(1)
 MIN_FACE_RATIO = 0.08  # 臉寬佔畫面寬的最小比例；太小代表遠處路過的人，不算
-SHOW_WINDOW = True     # False = 不顯示攝影機視窗（背景執行，用 Ctrl+C 或關掉命令視窗結束）
+IS_MAC = sys.platform == 'darwin'
+# False = 不顯示攝影機視窗（背景執行，用 Ctrl+C 或關掉命令視窗結束）。
+# Mac 預設 False：macOS 的 OpenCV 視窗只能在主執行緒開啟，但 DAI.py 的主執行緒在跑 MQTT，
+# 偵測是在背景執行緒，硬開視窗會讓程式當掉。偵測本身不受影響，狀態變化會印在終端機。
+SHOW_WINDOW = not IS_MAC
 WINDOW_NAME = f'presence - {SEAT_LABEL}'
 
 _present = False    # 目前狀態，由偵測執行緒更新，Dummy_Sensor() 讀取
@@ -115,15 +120,26 @@ def _detect_loop():
         min_detection_confidence=0.5,
     )
 
-    cap = cv2.VideoCapture(CAMERA_INDEX, cv2.CAP_DSHOW)
+    # 依作業系統選攝影機驅動：Windows 用 DirectShow（開啟較快）、Mac 用 AVFoundation，其他交給 OpenCV 自動選
+    if sys.platform == 'win32':
+        backend = cv2.CAP_DSHOW
+    elif IS_MAC:
+        backend = cv2.CAP_AVFOUNDATION
+    else:
+        backend = cv2.CAP_ANY
+    cap = cv2.VideoCapture(CAMERA_INDEX, backend)
     if not cap.isOpened():
-        _log('無法開啟攝影機（是否被其他程式佔用？），之後會一直回報未知（-1）。')
+        if IS_MAC:
+            _log('無法開啟攝影機：請到「系統設定 → 隱私權與安全性 → 相機」允許「終端機」（或 VS Code）使用相機，'
+                 '關掉終端機重開後再執行一次。之後會一直回報未知（-1）。')
+        else:
+            _log('無法開啟攝影機（是否被其他程式佔用？），之後會一直回報未知（-1）。')
         return
 
     last_seen = 0.0     # 最後一次看到臉的時間
     first_seen = None   # 這一段連續看到臉的起始時間
     last_ts = -1
-    _log('攝影機已啟動，開始偵測。')
+    _log('攝影機已啟動，開始偵測。' + ('' if SHOW_WINDOW else '（不顯示視窗，狀態會印在這裡；按 Ctrl+C 結束）'))
 
     try:
         with vision.FaceDetector.create_from_options(options) as detector:

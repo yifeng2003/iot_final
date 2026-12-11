@@ -48,5 +48,27 @@ python DAI.py SA_presence 1     # 電腦 1
 python DAI.py SA_presence 2     # 電腦 2（沒有第二支攝影機時改用 python DAI.py SA_sim 2）
 ```
 
+## Mac 使用者
+
+在「終端機」依序執行（建議 Python 3.12；`python3 --version` 是 3.13 以上且 `pip install` 失敗時，請改裝 3.12）：
+
+```
+git clone https://github.com/yifeng2003/iot_final.git
+cd iot_final
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cd Dummy_Device_IoTtalk_v1_py-master
+cp .env.example .env
+open -e .env                     # 填入 MQTT_USER、MQTT_PW 後存檔
+python DAI.py SA_presence 2      # 編號不要和別台重複
+```
+
+- 第一次執行時 macOS 會詢問是否允許「終端機」使用相機，請按允許。如果出現「無法開啟攝影機」，到「系統設定 → 隱私權與安全性 → 相機」打開「終端機」（或 VS Code），關掉終端機重開後再執行。
+- Mac 不會顯示攝影機視窗（macOS 只允許在主執行緒開視窗，而 DAI.py 的主執行緒在跑 MQTT），偵測照常進行，狀態變化會印在終端機。
+- 結束：按 Ctrl+C。DAI.py 會向 IoTtalk 取消註冊，下次執行後可能要在專案裡重新綁定。
+- 之後每次開新的終端機，都要先 `cd iot_final` 再 `source .venv/bin/activate`。
+- `.env` 在 Finder 裡預設看不到（檔名以點開頭），按 ⌘ + Shift + . 可以顯示。
+
 IoTtalk 專案裡：兩個 `Dummy_Device`（勾 `Dummy_Sensor`）接到同一個 Join，再連到中繼器的 `Dummy_Device`（勾 `Dummy_Control`），
 分別綁定 `PresencePC1`、`PresencePC2`（或 `SimPC2`）和 `SmartSeatRelay`。
