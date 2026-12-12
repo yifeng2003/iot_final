@@ -1,15 +1,10 @@
 # 私密設定（帳號、密碼、token）
 .env
 
-# Python
-__pycache__/
-*.pyc
+# 原始範例壓縮檔
+*.zip
+
+# 虛擬環境、macOS 系統檔（組員 Mac 上才會出現，不要上傳）
 .venv/
 venv/
-
-# macOS
 .DS_Store
-
-# 原始範例壓縮檔、MediaPipe 模型（SA_presence 第一次執行時會自動下載）
-*.zip
-*.tflite
