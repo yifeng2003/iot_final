@@ -13,6 +13,7 @@ SmartSeat 2 對 1 監督系統：中繼器 DA
 送到 Grafana Cloud 的指標（seat 標籤是 PC1、PC2）：
     presence{seat="PC1"}     在位 1 / 離開 0（只送線上的電腦，計算在位率和在位時間用）
     seat_state{seat="PC1"}   1 / 0 / -1（含未知，給時間軸用）
+    seat_state_duration{seat="PC1"}   目前的狀態已經持續幾秒（中繼器重開後從 0 算起）
     space_online / space_occupied / space_away / space_unknown / space_total   台數
     space_rate               即時在席率 = 在位電腦 ÷ 線上電腦 × 100
     space_coverage           監測覆蓋率 = 線上電腦 ÷ 全部電腦 × 100
@@ -37,9 +38,9 @@ MQTT_User = env_config.get('MQTT_USER')
 MQTT_PW = env_config.get('MQTT_PW')
 
 PROJECT_KEY = 'bbf46e19699f41f0827929b885dd4521'  # 用來產生本專題專屬的裝置 ID，避免和別組撞號
-device_model = 'Dummy_Device'
+device_model = 'CV-relay'
 IDF_list = []                  # 中繼器只收資料
-ODF_list = ['Dummy_Control']   # 兩台電腦的 Dummy_Sensor 都接到這裡
+ODF_list = ['CV-relay-merged']   # 兩台電腦的 Dummy_Sensor 都接到這裡
 device_id = uuid.uuid5(uuid.NAMESPACE_URL, f'smartseat/{PROJECT_KEY}/relay').hex
 device_name = 'SmartSeatRelay'
 exec_interval = 1
@@ -57,7 +58,8 @@ GRAFANA_TOKEN = env_config.get('GRAFANA_TOKEN')
 STATUS_TEXT = {1: '在位', 0: '離開', -1: '未知'}
 
 _lock = threading.Lock()
-_seats = {}        # 電腦編號 -> {'status': 最後回報的狀態, 'last': 最後收到資料的時間, 'shown': 目前判定的狀態}
+_seats = {}        # 電腦編號 -> {'status': 最後回報的狀態, 'last': 最後收到資料的時間, 'shown': 目前判定的狀態,
+#                              'since': 進入目前判定狀態的時間}
 _started = False
 
 
@@ -86,7 +88,7 @@ def _parse(data):
     return seat, status
 
 
-def Dummy_Control(data: list):
+def CV_relay_merged(data: list):
     """IoTtalk 每轉來一筆資料就呼叫一次（兩台電腦送的都會到這裡）。"""
     try:
         seat, status = _parse(data)
@@ -94,27 +96,30 @@ def Dummy_Control(data: list):
         _log(f'收到無法解析的資料，略過: {data}')
         return
     with _lock:
-        s = _seats.setdefault(seat, {'status': None, 'last': None, 'shown': None})
+        s = _seats.setdefault(seat, {'status': None, 'last': None, 'shown': None, 'since': None})
         s['status'] = status
         s['last'] = time.monotonic()
 
 
 # ===== 統計 =====
 def _snapshot(now):
-    """回傳 ({電腦: 判定狀態}, [(電腦, 舊狀態, 新狀態), ...])。太久沒資料的電腦判定為未知。"""
+    """回傳 ({電腦: 判定狀態}, {電腦: 目前狀態已持續秒數}, [(電腦, 舊狀態, 新狀態), ...])。
+    太久沒資料的電腦判定為未知。"""
     changes = []
     with _lock:
         for n in SEATS:
-            _seats.setdefault(n, {'status': None, 'last': None, 'shown': None})
-        rows = {}
+            _seats.setdefault(n, {'status': None, 'last': None, 'shown': None, 'since': None})
+        rows, held = {}, {}
         for n, s in sorted(_seats.items()):
             fresh = s['last'] is not None and now - s['last'] <= OFFLINE_AFTER
             state = s['status'] if fresh and s['status'] is not None else -1
-            if state != s['shown']:
+            if state != s['shown']:  # 第一次統計時 shown 是 None，一定會進來，since 也就有值
                 changes.append((n, s['shown'], state))
                 s['shown'] = state
+                s['since'] = now
             rows[n] = state
-    return rows, changes
+            held[n] = now - s['since']
+    return rows, held, changes
 
 
 def _summary(rows):
@@ -132,12 +137,13 @@ def _summary(rows):
     }
 
 
-def _lines(rows, sm, ts):
+def _lines(rows, held, sm, ts):
     """組成 InfluxDB line protocol（Grafana Cloud 會轉成 Prometheus 指標）。"""
     out = []
     for n, state in rows.items():
         tag = f'seat={seat_label(n)}'
         out.append(f'seat_state,{tag} value={state} {ts}')
+        out.append(f'seat_state_duration,{tag} value={held[n]:.0f} {ts}')
         if state != -1:
             out.append(f'presence,{tag} value={state} {ts}')
     fields = [f'{k}={sm[k]}i' if isinstance(sm[k], int) else f'{k}={sm[k]:.2f}'
@@ -182,7 +188,7 @@ def _relay_loop():
     last_ts, last_report, last_err, sent_ok = 0, 0.0, 0.0, False
     while True:
         tick = time.monotonic()
-        rows, changes = _snapshot(tick)
+        rows, held, changes = _snapshot(tick)
         for n, old, new in changes:
             if old is None:
                 _log(f'{seat_label(n)} 加入：{STATUS_TEXT[new]}')
@@ -196,7 +202,7 @@ def _relay_loop():
         if send and rows:
             last_ts = max(time.time_ns(), last_ts + 1_000_000)
             try:
-                r = session.post(url, data='\n'.join(_lines(rows, sm, last_ts)),
+                r = session.post(url, data='\n'.join(_lines(rows, held, sm, last_ts)),
                                  headers={'Content-Type': 'text/plain'}, auth=(user, token), timeout=5)
                 if r.status_code in (200, 204):
                     if not sent_ok:
